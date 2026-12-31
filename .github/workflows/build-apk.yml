@@ -6,6 +6,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -15,33 +18,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK components
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
-          sdkmanager "ndk;29.0.14206865" || true
-
-      - name: Install CMake (first available wins)
-        run: |
-          set +e
-          CMAKE_VER=""
+          set -e
+          SDKMANAGER=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          echo "using: $SDKMANAGER"
+          (yes | "$SDKMANAGER" --licenses > /dev/null) || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
+          "$SDKMANAGER" "ndk;29.0.14206865" || true
           for v in 4.1.0 3.31.6 3.22.1; do
-            sdkmanager "cmake;$v" > /dev/null 2>&1
-            if [ -d "$ANDROID_HOME/cmake/$v" ]; then CMAKE_VER="$v"; break; fi
-            if [ -d "$ANDROID_SDK_ROOT/cmake/$v" ]; then CMAKE_VER="$v"; break; fi
+            "$SDKMANAGER" "cmake;$v" > /dev/null 2>&1 || true
+            if [ -d "$ANDROID_HOME/cmake/$v" ]; then
+              echo "CMAKE_VER=$v" >> $GITHUB_ENV
+              echo "picked cmake: $v"
+              break
+            fi
           done
-          echo "picked cmake: $CMAKE_VER"
-          echo "CMAKE_VER=$CMAKE_VER" >> $GITHUB_ENV
-          ls "$ANDROID_HOME/cmake" 2>/dev/null || ls "$ANDROID_SDK_ROOT/cmake" 2>/dev/null
+          ls "$ANDROID_HOME/cmake" || true
 
       - name: Patch build config
         run: |
           # versionCode 必须大于已安装的 1.7.9(1579)，否则装不上
           sed -i 's/versionCode = appVerCode/versionCode = 9999/' app/build.gradle.kts
-          # 把 CMake 版本约束改成环境里真正装上的版本
           if [ -n "$CMAKE_VER" ]; then
             sed -i "s/version = \"4.1.0+\"/version = \"$CMAKE_VER\"/" app/build.gradle.kts
           fi
