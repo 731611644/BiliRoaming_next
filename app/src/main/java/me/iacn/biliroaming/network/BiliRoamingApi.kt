@@ -511,7 +511,11 @@ object BiliRoamingApi {
         for ((area, host) in hostList.toList().asReversed()) {
             val accessKey = instance.getCustomizeAccessKey("${area}_server") ?: ""
             val mobiApp = sPrefs.getString("${area}_server_platform", platform)!!
-            val extraMap = if (area == "th") mapOf(
+            val cnStyleExtra = mapOf(
+                "area" to area,
+                "access_key" to accessKey,
+            )
+            val thStyleExtra = mapOf(
                 "area" to area,
                 "appkey" to "7d089525d3611b1c",
                 "build" to "1001310",
@@ -519,23 +523,31 @@ object BiliRoamingApi {
                 "platform" to "android",
                 "access_key" to accessKey,
             )
-            else mapOf(
-                "area" to area,
-                "access_key" to accessKey,
-            )
-            val path = if (area == "th") THAILAND_PATH_PLAYURL else PATH_PLAYURL
-            val uri = Uri.Builder()
-                .scheme("https")
-                .encodedAuthority(host)
-                .encodedPath(path)
-                .encodedQuery(signQuery(queryString, extraMap))
-                .toString()
-            val result = getContentResult(uri, mobiApp)
-            val body = result.body
-            if (body != null) {
-                Log.d("playurl: area=$area")
+            // 泰区：先走国际版网关，失败后回退通用路径，
+            // 以兼容只实现 /pgc/player/api/playurl 的解析服务器
+            val attempts = if (area == "th") listOf(
+                Triple(THAILAND_PATH_PLAYURL, thStyleExtra, "bstar_a" to true),
+                Triple(PATH_PLAYURL, cnStyleExtra, platform to false),
+            ) else listOf(Triple(PATH_PLAYURL, cnStyleExtra, mobiApp to false))
+
+            for ((path, extraMap, appAndFix) in attempts) {
+                val (attemptApp, needFix) = appAndFix
+                val uri = Uri.Builder()
+                    .scheme("https")
+                    .encodedAuthority(host)
+                    .encodedPath(path)
+                    .encodedQuery(signQuery(queryString, extraMap))
+                    .toString()
+                val result = getContentResult(uri, attemptApp)
+                val body = result.body
+                if (body == null) {
+                    Log.w("playurl $area $path request failed: ${result.error}")
+                    errors.putIfAbsent(area, "服务器不可用(${result.error ?: "unknown"})")
+                    continue
+                }
                 val parsed = runCatching { JSONObject(body) }.getOrNull()
                 if (parsed?.optInt("code", -1) == 0) {
+                    Log.d("playurl: area=$area path=$path")
                     lastSeasonInfo["area"] = area
                     lastSeasonInfo["epid"] = epId
                     if (seasonId != null && sCaches.getString(
@@ -550,12 +562,11 @@ object BiliRoamingApi {
                             apply()
                         }
                     }
-                    return if (area == "th") fixThailandPlayurl(body) else body
+                    return if (area == "th" && needFix) fixThailandPlayurl(body) else body
                 }
-                val json = parsed
-                val code = json?.optInt("code", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
-                val message = json?.optString("message").orEmpty().take(120)
-                Log.w("playurl $area failed code=${code ?: "-"}")
+                val code = parsed?.optInt("code", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
+                val message = parsed?.optString("message").orEmpty().take(120)
+                Log.w("playurl $area $path failed code=${code ?: "-"}")
                 errors.put(
                     area,
                     when {
@@ -564,9 +575,6 @@ object BiliRoamingApi {
                         else -> "响应格式错误"
                     }
                 )
-            } else {
-                Log.w("playurl $area request failed: ${result.error}")
-                errors.putIfAbsent(area, "服务器不可用(${result.error ?: "unknown"})")
             }
         }
         throw CustomServerException(errors)
