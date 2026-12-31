@@ -53,16 +53,26 @@ jobs:
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Sign APK
+        env:
+          KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
         run: |
           set -e
-          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
-            -alias bilir -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ci" > /dev/null 2>&1
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
           APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
           echo "signing: $APK"
-          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --key-pass pass:android \
+          if [ -n "$KEY_B64" ]; then
+            echo "使用固定签名密钥（可覆盖安装，保留设置）"
+            printf '%s' "$KEY_B64" | base64 -d > keystore.p12
+            KS_ARGS="--ks keystore.p12 --ks-type PKCS12 --ks-pass pass:bilir2027 --key-pass pass:bilir2027 --ks-key-alias bilir"
+          else
+            echo "未配置 SIGNING_KEY_B64，改用临时签名（每次不同，安装前需卸载）"
+            keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
+              -alias bilir -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ci" > /dev/null 2>&1
+            KS_ARGS="--ks ks.jks --ks-pass pass:android --key-pass pass:android"
+          fi
+          "$BT/apksigner" sign $KS_ARGS \
             --out app/build/outputs/apk/debug/BiliRoaming-signed.apk "$APK"
-          rm -f "$APK"
+          rm -f "$APK" keystore.p12 ks.jks
           "$BT/apksigner" verify --print-certs app/build/outputs/apk/debug/BiliRoaming-signed.apk | head -5
 
       - name: Upload APK
