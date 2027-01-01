@@ -206,6 +206,7 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
             startHook { JsonHook(lpparam.classLoader) }
             startHook { GsonHook(lpparam.classLoader) }
             startHook { KotlinxJsonHook(lpparam.classLoader) }
+            startHook { SearchAreaTabHook(lpparam.classLoader) }
         }
 
         startHook { SettingHook(lpparam.classLoader) }
